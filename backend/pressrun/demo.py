@@ -1,6 +1,6 @@
 import random
 
-from .analytics import compute
+from .analytics import compute, seed_active
 
 ROLLS = (
     ("R-2608", "桥舟 · 8 月铜管尾号卷", 301, 318),
@@ -69,5 +69,6 @@ def seed(db):
     for code, *_ in ROLLS:
         if not db.one("SELECT signature FROM model_runs WHERE roll_code=%s LIMIT 1", (code,)):
             compute(db, code)
+        seed_active(db, code)
     return {name: db.one(f"SELECT COUNT(*) AS total FROM {name}")["total"] for name in
             ("serial_rolls", "serial_cells", "pipe_marks", "reference_impressions", "model_runs", "mark_risks", "sealouts")}

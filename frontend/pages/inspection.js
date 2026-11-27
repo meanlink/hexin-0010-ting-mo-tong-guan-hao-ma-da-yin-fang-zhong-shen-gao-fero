@@ -21,7 +21,7 @@ function scanForm() {
 }
 
 function sample(mark, risk, writable) {
-  const priority = risk === undefined ? "待计算" : percent(risk);
+  const priority = risk === undefined || risk === null ? "待计算" : percent(risk);
   const detail = mark.review_note ? `<p>${esc(mark.review_note)} · ${esc(mark.reviewed_by)}</p>` : "";
   return `<article class="ink-sample" data-mark="${esc(mark.mark_code)}"><div class="mark-imprint"><strong>${mark.ordinal_num}</strong>
     <small>${esc(mark.mark_code)}</small><span>${markStates[mark.mark_state]}</span></div>
@@ -42,11 +42,17 @@ export async function inspection(root) {
     root.innerHTML = "<h1>印记核验</h1><p>请先准备号卷。</p>";
     return;
   }
-  const [marks, model] = await Promise.all([data.marks(roll.code), data.latestModel(roll.code)]);
+  const [marks, modelView] = await Promise.all([data.marks(roll.code), data.latestModel(roll.code)]);
+  const model = Object.prototype.hasOwnProperty.call(modelView ?? {}, "active_model")
+    ? modelView.active_model
+    : modelView;
   const risks = new Map((model?.pending ?? []).map(item => [item.mark_code, item.risk]));
   const writable = can("operator", "admin");
+  const activeNote = model
+    ? `<p class="sample-index">风险来自已启用模型 <code>${esc((model.signature ?? "").slice(0, 12))}</code>。</p>`
+    : '<p class="sample-index model-warning">候选模型尚待主值审核启用；合格留号需先有获准模型出分。</p>';
   root.innerHTML = `${heading("印记核验", "比较扫样读数，人工留号或隔离作废。", roll, rolls)}
-  <div class="inspection-work"><div>${writable ? scanForm() : ""}<p class="sample-index">
+  <div class="inspection-work"><div>${writable ? scanForm() : ""}${activeNote}<p class="sample-index">
     ${marks.length} 张样签 · ${marks.filter(mark => mark.mark_state === "pending").length} 张待复核</p></div>
     <div class="ink-register">${marks.map(mark => sample(mark, risks.get(mark.mark_code), writable)).join("") ||
     '<p class="empty">本卷暂无扫样。发放编号后可补录第一张。</p>'}</div></div>`;

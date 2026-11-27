@@ -12,9 +12,13 @@ export async function api(path, options = {}) {
   const data = await result.json();
   if (!result.ok) {
     const detail = Array.isArray(data.detail) ?
-      data.detail.map(item => item.loc?.join('.') + ' ' + item.msg).join('，') : data.detail;
-    const error = new Error(detail || '操作失败');
+      data.detail.map(item => item.loc?.join('.') + ' ' + item.msg).join('，') :
+      (data.detail?.message || data.detail || '操作失败');
+    const error = new Error(detail);
     error.status = result.status;
+    error.data = data;
+    error.response = result;
+    error.headers = result.headers;
     throw error;
   }
   return data;

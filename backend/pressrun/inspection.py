@@ -1,12 +1,20 @@
 from fastapi import HTTPException
 
-from .analytics import current_risk
+from .analytics import current_risk, ensure_risk, score_active_for_mark
 from .enums import CellState, Verdict
 from .features import FEATURES, Impression
 from .rolls import cells_for_span, lock_roll
 
 HIGH_RISK = .7
-READ = "SELECT * FROM pipe_marks WHERE roll_code=%s ORDER BY ordinal_num DESC"
+READ = """SELECT m.*, r.risk AS risk, r.risk AS active_risk,
+COALESCE(s.active_signature, a.active_signature) AS active_signature
+FROM pipe_marks m
+LEFT JOIN serial_rolls s ON s.code=m.roll_code
+LEFT JOIN model_active_versions a ON a.roll_code=m.roll_code
+LEFT JOIN mark_risks r
+  ON r.mark_code=m.mark_code
+ AND r.signature=COALESCE(s.active_signature, a.active_signature)
+WHERE m.roll_code=%s ORDER BY m.ordinal_num DESC"""
 
 
 def submit(db, roll, values):
@@ -31,7 +39,14 @@ def submit(db, roll, values):
         "UPDATE serial_cells SET cell_state='marked' WHERE roll_code=%s AND ordinal_num=%s",
         (roll, values.ordinal_num),
     )
-    return db.one("SELECT * FROM pipe_marks WHERE mark_code=%s", (values.mark_code,))
+    mark = db.one("SELECT * FROM pipe_marks WHERE mark_code=%s", (values.mark_code,))
+    # New scans are catch-up scored by the roll's approved activation fit.
+    scored = score_active_for_mark(db, mark)
+    if scored:
+        mark["risk"] = scored["risk"]
+        mark["active_risk"] = scored["risk"]
+        mark["active_signature"] = scored["signature"]
+    return mark
 
 
 def review(db, code, values, actor):
@@ -46,7 +61,9 @@ def review(db, code, values, actor):
     if values.decision == Verdict.ACCEPTED:
         assessment = current_risk(db, roll, code)
         if not assessment:
-            raise HTTPException(409, "须先计算该印记的模型风险。")
+            assessment = ensure_risk(db, roll, code)
+        if not assessment:
+            raise HTTPException(409, "须先启用已获准的模型并计算该印记的风险。")
         if assessment["risk"] >= HIGH_RISK and actor["role"] != "admin":
             raise HTTPException(403, "高风险样签由主值复核，普通工位不可判合格。")
     db.execute(
